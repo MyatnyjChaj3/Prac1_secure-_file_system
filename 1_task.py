@@ -257,6 +257,9 @@ class SecureFileManager:
         if not fid:
             print("Файл не найден или принадлежит другому пользователю")
             return
+        if filename.endswith(('.xml', '.json')):
+            print("Небезопасно выводить XML/JSON через cat. Используйте json_read или xml_read.")
+            return
         try:
             print(Path(path).read_text(encoding="utf-8"))
             self.db.log(self.user_id, "read", fid)
@@ -434,6 +437,35 @@ class SecureFileManager:
                 print(f"Архив создан: {zip_name}")
         except Exception as e:
             print(f"Ошибка: {e}")
+    def xml_read(self, filename: str):
+        if not filename.endswith('.xml'):
+            filename += '.xml'
+
+        fid, path = self.db.get_owned_file(filename, self.user_id)
+        if not fid:
+            print("XML-файл не найден или не ваш")
+            return
+
+        try:
+            text = Path(path).read_text(encoding="utf-8")
+
+            if "<!DOCTYPE" in text or "<!ENTITY" in text:
+                print("Опасный XML: обнаружен DOCTYPE/ENTITY (XXE атакa). Загрузка запрещена!")
+                return
+            parser = ET.XMLParser()
+            parser.entity = {}         
+            parser.parser.UseForeignDTD(False)
+
+            root = ET.fromstring(text, parser=parser)
+
+            print("XML успешно и безопасно загружен.")
+            print(ET.tostring(root, encoding="unicode"))
+
+            self.db.log(self.user_id, "xml_read", fid)
+
+        except Exception as e:
+            print(f"Ошибка чтения XML: {e}")
+
 
     def zip_extract(self, zip_name: str):
         fid, path = self.db.get_owned_file(zip_name, self.user_id)
@@ -502,6 +534,7 @@ def main():
             "json_write": "Записать JSON-файл",
             "json_read": "Прочитать JSON-файл безопасно",
             "xml": "Создать XML-файл",
+            "xml_read": "Прочитать XML-файл безопасно",
             "zip_make": "Создать ZIP-архив из файлов",
             "zip_ext": "Распаковать ZIP-архив",
             "copy": "Скопировать файл или папку",
@@ -584,6 +617,13 @@ def main():
                 fm.json_write(fn, data)
             except Exception:
                 print("Некорректный JSON!")
+        elif cmd == "xml_read":
+            fn = input("Имя файла (без .xml): ").strip()
+            if not fn:
+                print("Имя файла не может быть пустым!")
+                continue
+            fm.xml_read(fn)
+
 
         elif cmd == "copy":
             src = input("Источник (файл или папка): ").strip()
